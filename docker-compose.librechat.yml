@@ -33,7 +33,7 @@ services:
       - ${LIC_PATH_PREFIX}/internal_data/logs:/app/logs
   mongodb:
     container_name: chat-mongodb
-    image: mongo
+    image: "mongo:${LIC_MONGO_VERSION}"
     restart: always
     user: "${LIC_UID}:${LIC_GID}"
     volumes:
@@ -73,5 +73,5 @@ services:
     depends_on:
       - vectordb
     env_file:
-      - .env
+      - "${LIC_PATH_PREFIX}/conf/.env"
 

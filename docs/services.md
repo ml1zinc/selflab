@@ -121,8 +121,12 @@ container. Its local HTTP Caddy strips `/api/` before forwarding to FastAPI; all
 browser API traffic is same-origin. External TLS belongs to the existing edge
 Caddy. No Docker socket, cloud tunnel, billing scheduler, or broad root `.env`
 mount is included. Redis-compatible Valkey supplies the backend cache/limiter.
-The RDKit image pins PostgreSQL 16 to Debian Bookworm for package availability;
-database builds use a small dedicated build directory, not persistent data.
+The RDKit image keeps PostgreSQL major 16 on Debian Trixie for its newer RDKit
+package and rejects package versions older than 202409.2 at build time.
+Bookworm's RDKit 202303.3 / cartridge 4.3.0 has operator definitions rejected by
+PostgreSQL 16.16. Database builds use a small dedicated build directory, not
+persistent data. Do not change the Debian suite against an existing populated
+cluster without a backup/restore and collation/index compatibility plan.
 The multi-stage `templates/openchemdb/openchemdb.Dockerfile` builds backend and
 frontend targets from the same source revision. Its backend instructions mirror
 the reviewed upstream Dockerfile; review them along with dependencies/migrations
@@ -135,6 +139,58 @@ If you already ran setup with the previous local-checkout version, run
 `source/` and `build/frontend.Dockerfile` files are no longer used and are left
 untouched. Subsequent edits to the new template still require explicitly updating
 its generated copy because setup skips existing destinations.
+
+### Recovery from the old RDKit installation failure (fresh installation only)
+
+Symptom: the first migration fails at `CREATE EXTENSION rdkit` with
+`commutator operator = is already the commutator of operator =`, followed by
+application errors that `users` does not exist. The initial migration did not
+create the application tables; deployment cannot replace successful migrations.
+See [PostgreSQL 16.16 operator checks](https://www.postgresql.org/docs/release/16.16/)
+and [RDKit's operator fix](https://github.com/rdkit/rdkit/pull/7596).
+
+The following clean reset is only for an installation with **no valuable stored
+data**, as confirmed by the operator. It preserves the old clusters and import
+files under a unique recovery directory, and starts **empty databases first**.
+The archive import is deliberately deferred to avoid mixing imported schema or
+old extension versions with first-time migrations. It requires enough free disk
+space for the new clusters alongside the old ones. Do not delete the saved files
+until recovery is confirmed; the old clusters are not a logical portable backup.
+
+After updating this repository's template, run from the repository root:
+
+```bash
+docker-compose -p homelab_openchemdb -f docker-compose.openchemdb.yml down
+sudo cp templates/openchemdb/postgres.Dockerfile data/openchemdb/build/postgres.Dockerfile
+docker-compose -p homelab_openchemdb -f docker-compose.openchemdb.yml build --pull --no-cache openchemdb-users-db openchemdb-archive-db
+```
+
+Proceed only if the build succeeds. Stop all OpenChemDB containers before moving
+the clusters. Preserve all three directories (including the uncertain import):
+
+```bash
+recovery_dir="$(mktemp -d ./data/openchemdb/pre-rdkit-fix.XXXXXX)"
+sudo mv -- data/openchemdb/users data/openchemdb/archive data/openchemdb/init_archive_db "$recovery_dir/"
+sudo install -d -m 700 -o 0 -g 0 data/openchemdb/users data/openchemdb/archive
+sudo install -d -m 755 -o 1000 -g 1000 data/openchemdb/init_archive_db
+docker-compose -p homelab_openchemdb -f docker-compose.openchemdb.yml up -d openchemdb-users-db openchemdb-archive-db openchemdb-valkey
+```
+
+Wait for both databases to be healthy, then run the migrations:
+
+```bash
+docker-compose -p homelab_openchemdb -f docker-compose.openchemdb.yml run --rm --no-deps openchemdb-app alembic upgrade head
+```
+
+Only if migrations finish successfully, deploy the app with `bash deploy.sh
+openchemdb`. On any error, stop and inspect it rather than stamping `head` or
+continuing deployment. This procedure does not import public reaction records.
+Keep `$recovery_dir/init_archive_db` aside until its dump format, schema,
+extension versions, and migration revision have been inspected for a deliberate
+restore; do not simply copy it back into an already initialized cluster.
+
+These recovery commands are operator instructions, not commands executed or
+validated by the agent. `.env` and runtime data were not modified by the agent.
 
 ### Persistent paths and optional public archive
 

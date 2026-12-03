@@ -582,6 +582,27 @@ def setup_cwa(env: dict):
     mkdir("cwa/library")
     mkdir("cwa/plugins")
 
+@service('openchemdb')
+def setup_openchemdb(env: dict):
+    mkdir('openchemdb')
+    mkdir('openchemdb/build')
+    mkdir('openchemdb/conf')
+    mkdir('openchemdb/app')
+    mkdir('openchemdb/app/SOP')
+    mkdir('openchemdb/app/user_files')
+    mkdir('openchemdb/users', uid=0, gid=0, mode=0o700)
+    mkdir('openchemdb/archive', uid=0, gid=0, mode=0o700)
+    mkdir('openchemdb/init_archive_db')
+    copy('openchemdb/openchemdb.Dockerfile', env, 'openchemdb/build/openchemdb.Dockerfile', is_template=False)
+    copy('openchemdb/postgres.Dockerfile', env, 'openchemdb/build/postgres.Dockerfile', is_template=False)
+    copy('openchemdb/Caddyfile', env, 'openchemdb/conf/Caddyfile', is_template=False)
+    print('Build downloads pinned upstream source; optional database archive remains manual. See docs/services.md.')
+
+@service('openchemdb', CADDY)
+def setup_openchemdb_caddy(env: dict, service: str):
+    setup_app_caddy(env, service)
+
+
 def main():
     env_path = ROOT_DIR / ".env"
     env = load_env(env_path)
@@ -616,4 +637,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

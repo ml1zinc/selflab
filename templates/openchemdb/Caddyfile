@@ -1,0 +1,13 @@
+:80 {
+    root * /usr/share/caddy
+    encode zstd gzip
+
+    handle_path /api/* {
+        reverse_proxy openchemdb-app:8000
+    }
+
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}

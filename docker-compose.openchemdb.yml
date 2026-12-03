@@ -1,0 +1,114 @@
+x-openchemdb-build: &openchemdb-build
+  context: ./data/openchemdb/build
+  dockerfile: openchemdb.Dockerfile
+  args:
+    OPENCHEMDB_SOURCE_REVISION: "${OPENCHEMDB_SOURCE_REVISION:-d5176a6b731113df93799fe0804db2427c3e166b}"
+
+networks:
+  default:
+    name: "${INTERNAL_NETWORK}"
+  openchemdb-backend:
+    internal: true
+
+services:
+  openchemdb-web:
+    build:
+      <<: *openchemdb-build
+      target: frontend
+    volumes:
+      - "./data/openchemdb/conf/Caddyfile:/etc/caddy/Caddyfile:ro"
+    ports:
+      - "${OPENCHEMDB_BIND_ADDRESS}:${OPENCHEMDB_PORT}:80"
+    networks:
+      - default
+      - openchemdb-backend
+    depends_on:
+      - openchemdb-app
+    restart: unless-stopped
+
+  openchemdb-app:
+    build:
+      <<: *openchemdb-build
+      target: backend
+    environment:
+      ENV: dev
+      LOCAL_MODE: "true"
+      NO_PASSWORD_LOGIN: "false"
+      AUTHORIZATION_NEVER_EXPIRES: "false"
+      SECRET_KEY: "${OPENCHEMDB_SECRET_KEY:?Set OPENCHEMDB_SECRET_KEY in .env}"
+      USERS_DATABASE_URL: "postgresql+asyncpg://${OPENCHEMDB_DB_USER}:${OPENCHEMDB_USERS_DB_PASSWORD:?Set OPENCHEMDB_USERS_DB_PASSWORD in .env}@openchemdb-users-db:5432/${OPENCHEMDB_USERS_DB_NAME}"
+      ARCHIVE_DATABASE_URL: "postgresql+asyncpg://${OPENCHEMDB_DB_USER}:${OPENCHEMDB_ARCHIVE_DB_PASSWORD:?Set OPENCHEMDB_ARCHIVE_DB_PASSWORD in .env}@openchemdb-archive-db:5432/${OPENCHEMDB_ARCHIVE_DB_NAME}"
+      REDIS_URL: redis://openchemdb-valkey:6379/0
+      BACKEND_URL: "${OPENCHEMDB_URL}"
+      # Required by upstream settings even in local mode; not real credentials.
+      MAIL_TOKEN: dummy
+      MAIL_FROM: homelab@example.com
+      MAIL_FROM_NAME: OpenChemDB
+      R2_ACCOUNT_ID: dummy
+      R2_ACCESS_KEY: dummy
+      R2_SECRET_KEY: dummy
+      R2_BUCKET_NAME: dummy
+      BMAC_SIGNING_SECRET: "${OPENCHEMDB_SECRET_KEY:?Set OPENCHEMDB_SECRET_KEY in .env}"
+    volumes:
+      - "./data/openchemdb/app:/app/data"
+    networks:
+      - openchemdb-backend
+    depends_on:
+      openchemdb-users-db:
+        condition: service_healthy
+      openchemdb-archive-db:
+        condition: service_healthy
+      openchemdb-valkey:
+        condition: service_healthy
+    restart: unless-stopped
+
+  openchemdb-users-db:
+    build:
+      context: ./data/openchemdb/build
+      dockerfile: postgres.Dockerfile
+    environment:
+      POSTGRES_USER: "${OPENCHEMDB_DB_USER}"
+      POSTGRES_PASSWORD: "${OPENCHEMDB_USERS_DB_PASSWORD:?Set OPENCHEMDB_USERS_DB_PASSWORD in .env}"
+      POSTGRES_DB: "${OPENCHEMDB_USERS_DB_NAME}"
+    volumes:
+      - "./data/openchemdb/users:/var/lib/postgresql/data"
+    networks:
+      - openchemdb-backend
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  openchemdb-archive-db:
+    build:
+      context: ./data/openchemdb/build
+      dockerfile: postgres.Dockerfile
+    environment:
+      POSTGRES_USER: "${OPENCHEMDB_DB_USER}"
+      POSTGRES_PASSWORD: "${OPENCHEMDB_ARCHIVE_DB_PASSWORD:?Set OPENCHEMDB_ARCHIVE_DB_PASSWORD in .env}"
+      POSTGRES_DB: "${OPENCHEMDB_ARCHIVE_DB_NAME}"
+    volumes:
+      - "./data/openchemdb/archive:/var/lib/postgresql/data"
+      # Optional extracted SQL initialization scripts, only on an empty PGDATA.
+      - "./data/openchemdb/init_archive_db:/docker-entrypoint-initdb.d:ro"
+    networks:
+      - openchemdb-backend
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  openchemdb-valkey:
+    image: "valkey/valkey:${OPENCHEMDB_VALKEY_VERSION}"
+    networks:
+      - openchemdb-backend
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
